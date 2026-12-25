@@ -6,6 +6,7 @@
 """
 import os
 import sys
+import time
 from datetime import date
 
 import requests
@@ -31,6 +32,14 @@ _COMMON_PARAMS = {
     "_type": "json",
 }
 
+_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; KoreaTravelBlog/1.0)"}
+
+# 클라우드 루틴 세션의 egress 프록시 터널이 apis.data.go.kr와의 연결을 핸드셰이크
+# 도중 무작위로 리셋하는 현상이 있어(2026-12-25 확인, UA/파라미터와 무관한 간헐적
+# 현상), 짧은 재시도를 둔다.
+_MAX_RETRIES = 4
+_RETRY_DELAY_SECONDS = 3
+
 
 def _get(endpoint, **params):
     if not TOURAPI_KEY:
@@ -39,7 +48,17 @@ def _get(endpoint, **params):
     query = dict(_COMMON_PARAMS)
     query.update(params)
     query["serviceKey"] = TOURAPI_KEY
-    resp = requests.get(url, params=query, timeout=15)
+    last_error = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = requests.get(url, params=query, timeout=15, headers=_HEADERS)
+            break
+        except requests.exceptions.ConnectionError as e:
+            last_error = e
+            if attempt < _MAX_RETRIES - 1:
+                time.sleep(_RETRY_DELAY_SECONDS)
+    else:
+        raise last_error
     resp.raise_for_status()
     body = resp.json()
     if "response" not in body:
